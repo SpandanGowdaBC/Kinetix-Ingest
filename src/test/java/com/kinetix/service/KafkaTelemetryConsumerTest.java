@@ -39,9 +39,9 @@ public class KafkaTelemetryConsumerTest {
     @Test
     @DisplayName("Should buffer events and flush batch when batch size threshold is reached")
     public void testBatchBufferingAndFlushThreshold() {
-        IngestionEvent event1 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("10.0.0.1").build();
-        IngestionEvent event2 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("192.168.1.1").build();
-        IngestionEvent event3 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("192.168.1.2").build();
+        IngestionEvent event1 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
+        IngestionEvent event2 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("192.168.1.1").build();
+        IngestionEvent event3 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("192.168.1.2").build();
 
         consumer.processTelemetryEvent(event1);
         consumer.processTelemetryEvent(event2);
@@ -56,7 +56,7 @@ public class KafkaTelemetryConsumerTest {
     @Test
     @DisplayName("Should flush buffer during scheduled time-limit flush")
     public void testScheduledFlush() {
-        IngestionEvent event = IngestionEvent.builder().tenantId("tenant-standard").sourceIp("10.0.0.1").build();
+        IngestionEvent event = IngestionEvent.builder().tenantId("tenant-standard").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
         consumer.processTelemetryEvent(event);
         assertEquals(1, consumer.getBufferSize());
 
