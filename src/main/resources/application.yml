@@ -29,3 +29,4 @@ kinetix:
   ingestion:
     batch-size: 1000
     topic-name: kinetix.risk.events
+    flush-interval-ms: 500

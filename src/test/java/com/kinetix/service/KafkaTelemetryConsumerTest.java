@@ -39,9 +39,9 @@ public class KafkaTelemetryConsumerTest {
     @Test
     @DisplayName("Should buffer events and flush batch when batch size threshold is reached")
     public void testBatchBufferingAndFlushThreshold() {
-        IngestionEvent event1 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("10.0.0.1").build();
-        IngestionEvent event2 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("192.168.1.1").build();
-        IngestionEvent event3 = IngestionEvent.builder().tenantId("tenant-strict").sourceIp("192.168.1.2").build();
+        IngestionEvent event1 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
+        IngestionEvent event2 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("192.168.1.1").build();
+        IngestionEvent event3 = IngestionEvent.builder().tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("192.168.1.2").build();
 
         consumer.processTelemetryEvent(event1);
         consumer.processTelemetryEvent(event2);
@@ -56,7 +56,7 @@ public class KafkaTelemetryConsumerTest {
     @Test
     @DisplayName("Should flush buffer during scheduled time-limit flush")
     public void testScheduledFlush() {
-        IngestionEvent event = IngestionEvent.builder().tenantId("tenant-standard").sourceIp("10.0.0.1").build();
+        IngestionEvent event = IngestionEvent.builder().tenantId("tenant-standard").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
         consumer.processTelemetryEvent(event);
         assertEquals(1, consumer.getBufferSize());
 
@@ -86,6 +86,7 @@ public class KafkaTelemetryConsumerTest {
             IngestionEvent event = IngestionEvent.builder()
                     .eventId("evt_" + i)
                     .tenantId("tenant-standard")
+                    .eventType("AUTH_LOGIN")
                     .sourceIp("10.0.0." + i)
                     .build();
             consumer.processTelemetryEvent(event);
@@ -111,6 +112,7 @@ public class KafkaTelemetryConsumerTest {
             IngestionEvent event = IngestionEvent.builder()
                     .eventId("evt_" + i)
                     .tenantId("tenant-standard")
+                    .eventType("AUTH_LOGIN")
                     .sourceIp("10.0.0." + i)
                     .build();
             consumer.processTelemetryEvent(event);
@@ -145,4 +147,31 @@ public class KafkaTelemetryConsumerTest {
         assertEquals("evt_5", batch2.get(1).getEventId());
     }
 
+    @Test
+    @DisplayName("Should requeue a batch when ClickHouse persistence fails")
+    public void testRequeueOnPersistenceFailure() {
+        consumer.setBatchSize(2);
+        doThrow(new RuntimeException("ClickHouse unavailable"))
+                .when(clickHouseWriter).batchInsertEvents(anyList());
+
+        IngestionEvent first = IngestionEvent.builder()
+                .eventId("evt_1").tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
+        IngestionEvent second = IngestionEvent.builder()
+                .eventId("evt_2").tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.2").build();
+
+        consumer.processTelemetryEvent(first);
+        assertThrows(RuntimeException.class, () -> consumer.processTelemetryEvent(second));
+        assertEquals(2, consumer.getBufferSize());
+    }
+
+    @Test
+    @DisplayName("Should reject telemetry without tenant or event type")
+    public void testRejectInvalidTelemetry() {
+        IngestionEvent missingTenant = IngestionEvent.builder().eventType("AUTH_LOGIN").build();
+        IngestionEvent missingType = IngestionEvent.builder().tenantId("tenant-standard").build();
+
+        assertThrows(IllegalArgumentException.class, () -> consumer.processTelemetryEvent(missingTenant));
+        assertThrows(IllegalArgumentException.class, () -> consumer.processTelemetryEvent(missingType));
+        assertEquals(0, consumer.getBufferSize());
+    }
 }

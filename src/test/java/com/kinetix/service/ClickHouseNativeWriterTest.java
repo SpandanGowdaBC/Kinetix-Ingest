@@ -12,7 +12,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 public class ClickHouseNativeWriterTest {
@@ -27,50 +26,45 @@ public class ClickHouseNativeWriterTest {
     }
 
     @Test
-    @DisplayName("Should execute batchInsertEvents using NamedParameterJdbcTemplate")
+    @DisplayName("Should execute batch insert")
     public void testBatchInsertEvents() {
-        IngestionEvent event1 = IngestionEvent.builder()
-                .eventId("evt_101")
-                .tenantId("tenant-01")
-                .eventType("AUTH_LOGIN")
-                .sourceIp("10.0.0.1")
-                .riskScore(0.05)
-                .timestamp(System.currentTimeMillis())
-                .build();
+        IngestionEvent event = IngestionEvent.builder()
+                .eventId("evt_101").tenantId("tenant-01").eventType("AUTH_LOGIN")
+                .sourceIp("10.0.0.1").riskScore(0.05).timestamp(System.currentTimeMillis()).build();
 
-        IngestionEvent event2 = IngestionEvent.builder()
-                .eventId("evt_102")
-                .tenantId("tenant-02")
-                .eventType("PAYMENT")
-                .sourceIp("192.168.1.1")
-                .riskScore(0.45)
-                .timestamp(System.currentTimeMillis())
-                .build();
-
-        writer.batchInsertEvents(List.of(event1, event2));
-        verify(namedJdbcTemplate, times(1)).batchUpdate(any(String.class), any(MapSqlParameterSource[].class));
+        writer.batchInsertEvents(List.of(event));
+        verify(namedJdbcTemplate).batchUpdate(any(String.class), any(MapSqlParameterSource[].class));
     }
 
     @Test
-    @DisplayName("Should query risk aggregations and return query result map")
+    @DisplayName("Should propagate database failures instead of reporting false success")
+    public void testBatchInsertFailurePropagates() {
+        when(namedJdbcTemplate.batchUpdate(any(String.class), any(MapSqlParameterSource[].class)))
+                .thenThrow(new RuntimeException("Connection refused"));
+
+        IngestionEvent event = IngestionEvent.builder()
+                .eventId("evt_101").tenantId("tenant-01").eventType("AUTH_LOGIN")
+                .sourceIp("10.0.0.1").timestamp(System.currentTimeMillis()).build();
+
+        assertThrows(RuntimeException.class, () -> writer.batchInsertEvents(List.of(event)));
+    }
+
+    @Test
     public void testQueryRiskAggregations() {
         when(namedJdbcTemplate.queryForList(any(String.class), any(Map.class)))
                 .thenReturn(List.of(Map.of("event_type", "AUTH_LOGIN", "total_count", 150L, "avg_risk", 0.12)));
 
         List<Map<String, Object>> result = writer.queryRiskAggregations("tenant-01");
-        assertNotNull(result);
-        assertEquals(1, result.size());
         assertEquals("AUTH_LOGIN", result.get(0).get("event_type"));
     }
 
     @Test
-    @DisplayName("Should return OFFLINE_FALLBACK when database exception occurs")
-    public void testQueryRiskAggregationsErrorFallback() {
-        when(namedJdbcTemplate.queryForList(any(String.class), any(Map.class)))
-                .thenThrow(new RuntimeException("Connection refused"));
+    public void testQueryIngestionSummary() {
+        when(namedJdbcTemplate.queryForMap(any(String.class), any(Map.class)))
+                .thenReturn(Map.of("total_events", 25L, "events_last_24h", 10L, "average_risk_score", 0.4, "active_tenants", 3L));
 
-        List<Map<String, Object>> result = writer.queryRiskAggregations("tenant-offline");
-        assertNotNull(result);
-        assertEquals("OFFLINE_FALLBACK", result.get(0).get("status"));
+        Map<String, Object> result = writer.queryIngestionSummary();
+        assertEquals(25L, result.get("total_events"));
+        assertEquals(3L, result.get("active_tenants"));
     }
 }

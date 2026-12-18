@@ -20,10 +20,11 @@ public class ClickHouseNativeWriter {
         this.namedJdbcTemplate = namedJdbcTemplate;
     }
 
-    /**
-     * Executes native high-speed ClickHouse batch insert.
-     */
     public void batchInsertEvents(List<IngestionEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return;
+        }
+
         String sql = "INSERT INTO kinetix_db.risk_events " +
                      "(event_id, tenant_id, event_type, source_ip, risk_score, created_timestamp) " +
                      "VALUES (:eventId, :tenantId, :eventType, :sourceIp, :riskScore, :timestamp)";
@@ -38,33 +39,36 @@ public class ClickHouseNativeWriter {
                         .addValue("timestamp", event.getTimestamp()))
                 .toArray(MapSqlParameterSource[]::new);
 
-        try {
-            namedJdbcTemplate.batchUpdate(sql, batchParams);
-            log.info("[ClickHouse] Successfully batch-inserted {} records into ClickHouse", events.size());
-        } catch (Exception e) {
-            log.error("[ClickHouse Error] Failed batch insert: {}", e.getMessage(), e);
-        }
+        namedJdbcTemplate.batchUpdate(sql, batchParams);
+        log.info("[ClickHouse] Successfully batch-inserted {} records", events.size());
     }
 
-    /**
-     * Executes analytical count aggregations natively against ClickHouse.
-     */
     public List<Map<String, Object>> queryRiskAggregations(String tenantId) {
         String sql = "SELECT event_type, count() AS total_count, avg(risk_score) AS avg_risk " +
                      "FROM kinetix_db.risk_events " +
                      "WHERE tenant_id = :tenantId " +
                      "GROUP BY event_type ORDER BY total_count DESC LIMIT 10";
 
-        Map<String, Object> params = Map.of("tenantId", tenantId);
-        try {
-            return namedJdbcTemplate.queryForList(sql, params);
-        } catch (Exception e) {
-            log.error("[ClickHouse Query Error] Failed to query risk aggregations for tenant {}: {}", tenantId, e.getMessage());
-            return List.of(Map.of(
-                    "tenant_id", tenantId,
-                    "status", "OFFLINE_FALLBACK",
-                    "message", "ClickHouse database offline or table kinetix_db.risk_events not found"
-            ));
-        }
+        return namedJdbcTemplate.queryForList(sql, Map.of("tenantId", tenantId));
+    }
+
+    public Map<String, Object> queryIngestionSummary() {
+        String sql = "SELECT " +
+                "count() AS total_events, " +
+                "countIf(created_timestamp >= toUnixTimestamp64Milli(now() - INTERVAL 24 HOUR)) AS events_last_24h, " +
+                "avg(risk_score) AS average_risk_score, " +
+                "uniqExact(tenant_id) AS active_tenants " +
+                "FROM kinetix_db.risk_events";
+
+        return namedJdbcTemplate.queryForMap(sql, Map.of());
+    }
+
+    public List<Map<String, Object>> queryThreatSummary() {
+        String sql = "SELECT event_type, count() AS total_count, avg(risk_score) AS avg_risk " +
+                "FROM kinetix_db.risk_events " +
+                "WHERE created_timestamp >= toUnixTimestamp64Milli(now() - INTERVAL 24 HOUR) " +
+                "GROUP BY event_type ORDER BY avg_risk DESC, total_count DESC LIMIT 10";
+
+        return namedJdbcTemplate.queryForList(sql, Map.of());
     }
 }

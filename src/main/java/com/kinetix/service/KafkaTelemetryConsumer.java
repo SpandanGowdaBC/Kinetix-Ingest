@@ -24,7 +24,6 @@ public class KafkaTelemetryConsumer {
     private final ClickHouseNativeWriter clickHouseWriter;
     private final EventProcessorFactory processorFactory;
     private final ObjectMapper objectMapper;
-
     private final ConcurrentLinkedQueue<IngestionEvent> eventBuffer = new ConcurrentLinkedQueue<>();
 
     @Value("${kinetix.ingestion.batch-size:1000}")
@@ -47,11 +46,21 @@ public class KafkaTelemetryConsumer {
             IngestionEvent event = objectMapper.readValue(message, IngestionEvent.class);
             processTelemetryEvent(event);
         } catch (Exception e) {
-            log.error("[Kafka Consumer Error] Failed to parse message: {}", message, e);
+            log.error("[Kafka Consumer Error] Failed to process message", e);
+            throw new IllegalStateException("Failed to process Kafka telemetry event", e);
         }
     }
 
     public void processTelemetryEvent(IngestionEvent event) {
+        if (event == null) {
+            throw new IllegalArgumentException("event must not be null");
+        }
+        if (event.getTenantId() == null || event.getTenantId().isBlank()) {
+            throw new IllegalArgumentException("tenantId must not be blank");
+        }
+        if (event.getEventType() == null || event.getEventType().isBlank()) {
+            throw new IllegalArgumentException("eventType must not be blank");
+        }
         if (event.getEventId() == null || event.getEventId().isBlank()) {
             event.setEventId("evt_" + UUID.randomUUID().toString().substring(0, 8));
         }
@@ -60,9 +69,7 @@ public class KafkaTelemetryConsumer {
         }
 
         RiskAnalysisStrategy strategy = processorFactory.getStrategy(event.getTenantId());
-        double calculatedRisk = strategy.calculateRisk(event);
-        event.setRiskScore(calculatedRisk);
-
+        event.setRiskScore(strategy.calculateRisk(event));
         eventBuffer.add(event);
 
         if (eventBuffer.size() >= batchSize) {
@@ -88,11 +95,19 @@ public class KafkaTelemetryConsumer {
             batchToInsert.add(event);
         }
 
-        if (!batchToInsert.isEmpty()) {
+        if (batchToInsert.isEmpty()) {
+            return 0;
+        }
+
+        try {
             clickHouseWriter.batchInsertEvents(batchToInsert);
             log.info("[Kafka Batch Flush] Inserted batch of {} events into ClickHouse", batchToInsert.size());
+            return batchToInsert.size();
+        } catch (RuntimeException e) {
+            batchToInsert.forEach(eventBuffer::add);
+            log.error("[Kafka Batch Flush] ClickHouse write failed; re-queued {} events", batchToInsert.size(), e);
+            throw e;
         }
-        return batchToInsert.size();
     }
 
     public int getBufferSize() {
@@ -100,6 +115,9 @@ public class KafkaTelemetryConsumer {
     }
 
     public void setBatchSize(int batchSize) {
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("batchSize must be greater than zero");
+        }
         this.batchSize = batchSize;
     }
 }
