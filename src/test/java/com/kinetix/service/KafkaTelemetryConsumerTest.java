@@ -86,6 +86,7 @@ public class KafkaTelemetryConsumerTest {
             IngestionEvent event = IngestionEvent.builder()
                     .eventId("evt_" + i)
                     .tenantId("tenant-standard")
+                    .eventType("AUTH_LOGIN")
                     .sourceIp("10.0.0." + i)
                     .build();
             consumer.processTelemetryEvent(event);
@@ -111,6 +112,7 @@ public class KafkaTelemetryConsumerTest {
             IngestionEvent event = IngestionEvent.builder()
                     .eventId("evt_" + i)
                     .tenantId("tenant-standard")
+                    .eventType("AUTH_LOGIN")
                     .sourceIp("10.0.0." + i)
                     .build();
             consumer.processTelemetryEvent(event);
