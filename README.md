@@ -1,79 +1,69 @@
 # Kinetix-Ingest ⚡
-> **Event Ingestion Service**
 
-[![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://www.oracle.com/java/)
-[![Spring Boot 3.2](https://img.shields.io/badge/Spring%20Boot-3.2.3-green.svg)](https://spring.io/projects/spring-boot)
-[![Apache Kafka](https://img.shields.io/badge/Kafka-Confluent-black.svg)](https://kafka.apache.org/)
-[![ClickHouse](https://img.shields.io/badge/ClickHouse-23.8-yellow.svg)](https://clickhouse.com/)
+High-throughput telemetry ingestion service built with Java 21, Spring Boot, Apache Kafka and ClickHouse.
 
----
+## What it does
 
-## 📌 Executive Summary
+Kinetix-Ingest accepts security and telemetry events through Kafka or HTTP, applies a tenant-aware risk strategy, buffers events in memory, and persists batches to ClickHouse for analytical queries.
 
-**Kinetix-Ingest** is an event ingestion service built with **Java 21** and **Spring Boot 3.2**. It processes telemetry streams from browser extensions, desktop agents, and API security gateways.
+### Core capabilities
 
-It features:
-1. **Kafka Consumer (`@KafkaListener`)**: Subscribes to telemetry event topics with thread-safe queue buffering (`ConcurrentLinkedQueue`).
-2. **Per-Tenant Strategy Pattern (`EventProcessorFactory`)**: Dynamically resolves risk analysis strategies keyed by tenant ID (`StrictTenantRiskStrategy`, `StandardTenantRiskStrategy`, `DefaultRiskStrategy`).
-3. **ClickHouse Batching**: Replaces heavy ORM overhead with `NamedParameterJdbcTemplate` batch inserts, buffering up to configurable batch limits or fixed time-interval flushes.
-4. **In-Memory Micro-Benchmark**: In-memory risk processing and queue batching evaluated at **~74,400 events/sec** using a mocked DB writer.
+- **Kafka ingestion** with Spring Kafka `@KafkaListener`
+- **HTTP ingestion** through `POST /api/v1/ingest/events`
+- **Tenant-aware risk analysis** using the Strategy + Factory patterns
+- **Thread-safe batch buffering** with size and scheduled flush triggers
+- **Failure-aware persistence** that re-queues a batch when ClickHouse insertion fails
+- **Native ClickHouse analytics** for tenant risk and ingestion summaries
+- **Java 21 CI** with Maven tests on every pull request to `main`
 
----
-
-## 📊 In-Memory Benchmark Results (mocked DB)
+## Architecture
 
 ```text
-=========================================================
-🔥 IN-MEMORY MICRO-BENCHMARK RESULT (MOCKED CLICKHOUSE WRITER) 🔥
----------------------------------------------------------
-Total Events Processed     : 100,000
-Total Execution Time       : 1,344 ms (1.344 seconds)
-In-Memory Rate (Mocked DB) : ~74,400 events/sec
-Average In-Memory Batch Overhead: 13.44 ms/batch (1,000 records/batch)
-=========================================================
+Kafka topic / HTTP API
+        |
+        v
+KafkaTelemetryConsumer
+        |
+        +--> EventProcessorFactory
+        |       +--> StrictTenantRiskStrategy
+        |       +--> StandardTenantRiskStrategy
+        |       +--> DefaultRiskStrategy
+        |
+        v
+Concurrent event buffer
+        |
+        v
+ClickHouseNativeWriter
+        |
+        v
+kinetix_db.risk_events
+        |
+        v
+Analytics API
 ```
 
----
+## Technology
 
-## 🏗️ System Architecture
+| Layer | Technology |
+| --- | --- |
+| Runtime | Java 21 |
+| Framework | Spring Boot 3.2.3 |
+| Streaming | Apache Kafka / Spring Kafka |
+| Analytics store | ClickHouse |
+| Data access | Spring JDBC / NamedParameterJdbcTemplate |
+| Testing | JUnit 5, Mockito |
+| Infrastructure | Docker Compose |
+| CI | GitHub Actions |
 
-```text
-┌──────────────────┐
-│ Telemetry Events │ (Browser Extensions, Agents, Security Proxies)
-└────────┬─────────┘
-         │
-         ▼
-┌──────────────────┐
-│  Apache Kafka    │ Topic: kinetix.risk.events
-└────────┬─────────┘
-         │
-         ▼
-┌────────────────────────────────────────────────────────┐
-│ KafkaTelemetryConsumer (@KafkaListener)                │
-│ ├── 1. Per-Tenant Strategy Resolution (Factory)       │
-│ │    ├── StrictTenantRiskStrategy (Strict Rules)       │
-│ │    ├── StandardTenantRiskStrategy (Standard Rules)   │
-│ │    └── DefaultRiskStrategy (Fallback)               │
-│ └── 2. Thread-Safe Event Batch Buffer (Size/Time Limit)│
-└────────┬───────────────────────────────────────────────┘
-         │
-         ▼ Batch Write (NamedParameterJdbcTemplate)
-┌──────────────────┐
-│ ClickHouse OLAP  │ kinetix_db.risk_events
-└──────────────────┘
-```
+## Event model
 
----
+Events contain an event ID, tenant ID, event type, source IP, optional payload, calculated risk score, and millisecond timestamp. Missing event IDs and timestamps are generated during processing. Tenant ID and event type are required.
 
-## 🗄️ ClickHouse Database Setup & DDL
-
-Run the following DDL statements in ClickHouse to initialize the target database and table:
+## ClickHouse schema
 
 ```sql
--- 1. Create Database
 CREATE DATABASE IF NOT EXISTS kinetix_db;
 
--- 2. Create Risk Events MergeTree Table
 CREATE TABLE IF NOT EXISTS kinetix_db.risk_events (
     event_id String,
     tenant_id String,
@@ -85,33 +75,76 @@ CREATE TABLE IF NOT EXISTS kinetix_db.risk_events (
 ORDER BY (tenant_id, created_timestamp);
 ```
 
----
+## Running locally
 
-## 🚀 Quickstart & Setup
+Prerequisites: Java 21 and Docker with Docker Compose.
 
-### Prerequisites
-* Java 21 & Maven 3.8+
-* Docker & Docker Compose
+Start Kafka, ZooKeeper and ClickHouse:
 
-### 1. Spin Up Infrastructure (Kafka, Zookeeper, ClickHouse)
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
-### 2. Run the Application
+Create the ClickHouse table using the DDL above, then start the application:
+
 ```bash
 ./mvnw spring-boot:run
 ```
 
-### 3. Run the Test Suite (17 unit tests + 1 benchmark)
+The application listens on port `8081`.
+
+## API
+
+### Ingest events
+
+`POST /api/v1/ingest/events`
+
+The HTTP endpoint uses the same validation, risk calculation and buffering pipeline as Kafka ingestion. Accepted events are buffered and persisted in batches.
+
+### Ingestion summary
+
+`GET /v1/analytics/throughput`
+
+Returns ClickHouse-backed totals including total events, events in the last 24 hours, average risk score and active tenants. These values are queried from stored data rather than hard-coded dashboard metrics.
+
+### Threat summary
+
+`GET /v1/analytics/threat-summary`
+
+Returns event-type counts and average risk scores for the last 24 hours.
+
+## Configuration
+
+Key environment variables:
+
+| Variable | Default |
+| --- | --- |
+| `CLICKHOUSE_HOST` | `localhost` |
+| `CLICKHOUSE_PORT` | `8123` |
+| `CLICKHOUSE_USER` | `default` |
+| `CLICKHOUSE_PASSWORD` | empty |
+| `KAFKA_SERVERS` | `localhost:9092` |
+
+Ingestion defaults are configured in `application.yml`: batch size `1000`, flush interval `500 ms`, topic `kinetix.risk.events`.
+
+## Tests
+
+Run:
+
 ```bash
 ./mvnw test
 ```
 
----
+The suite covers risk strategies, strategy resolution, Kafka message processing and batching, failed-batch re-queuing, ClickHouse writer behavior, analytical queries, and the in-memory benchmark harness.
 
-## 👨‍💻 Author
+> The benchmark is an in-memory micro-benchmark with a mocked JDBC writer. It is useful for comparing application-side processing changes, but it is **not** a claim of end-to-end Kafka/ClickHouse production throughput.
 
-**Spandan Gowda B C**
-* **GitHub**: [@SpandanGowdaBC](https://github.com/SpandanGowdaBC)
-* **Repository**: [Kinetix-Ingest](https://github.com/SpandanGowdaBC/Kinetix-Ingest)
+## Reliability behavior
+
+A ClickHouse insert failure is propagated and the drained batch is returned to the in-memory buffer. This prevents the previous false-success behavior where failed writes could be removed from the queue silently.
+
+The buffer remains process-local memory, so this project should be described as a production-style portfolio ingestion service rather than a fully durable production ingestion platform.
+
+## Author
+
+Spandan Gowda B C
