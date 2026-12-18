@@ -1,9 +1,7 @@
 package com.kinetix.controller;
 
 import com.kinetix.model.IngestionEvent;
-import com.kinetix.pattern.EventProcessorFactory;
-import com.kinetix.pattern.RiskAnalysisStrategy;
-import com.kinetix.service.ClickHouseNativeWriter;
+import com.kinetix.service.KafkaTelemetryConsumer;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,33 +12,28 @@ import java.util.Map;
 @RequestMapping("/api/v1/ingest")
 public class IngestionController {
 
-    private final ClickHouseNativeWriter clickHouseWriter;
-    private final EventProcessorFactory processorFactory;
+    private final KafkaTelemetryConsumer telemetryConsumer;
 
-    public IngestionController(ClickHouseNativeWriter clickHouseWriter, EventProcessorFactory processorFactory) {
-        this.clickHouseWriter = clickHouseWriter;
-        this.processorFactory = processorFactory;
+    public IngestionController(KafkaTelemetryConsumer telemetryConsumer) {
+        this.telemetryConsumer = telemetryConsumer;
     }
 
     @PostMapping("/events")
     public ResponseEntity<Map<String, Object>> ingestEvents(@RequestBody List<IngestionEvent> events) {
-        for (IngestionEvent event : events) {
-            RiskAnalysisStrategy strategy = processorFactory.getStrategy(event.getTenantId() != null ? event.getTenantId() : event.getEventType());
-            event.setRiskScore(strategy.calculateRisk(event));
+        if (events == null || events.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "REJECTED",
+                    "message", "At least one event is required"
+            ));
         }
 
-        clickHouseWriter.batchInsertEvents(events);
+        events.forEach(telemetryConsumer::processTelemetryEvent);
 
-        return ResponseEntity.ok(Map.of(
-                "status", "SUCCESS",
-                "ingested_count", events.size(),
+        return ResponseEntity.accepted().body(Map.of(
+                "status", "ACCEPTED",
+                "accepted_count", events.size(),
+                "buffered_events", telemetryConsumer.getBufferSize(),
                 "timestamp", System.currentTimeMillis()
         ));
-    }
-
-    @GetMapping("/analytics/{tenantId}")
-    public ResponseEntity<List<Map<String, Object>>> getAnalytics(@PathVariable String tenantId) {
-        List<Map<String, Object>> analytics = clickHouseWriter.queryRiskAggregations(tenantId);
-        return ResponseEntity.ok(analytics);
     }
 }
