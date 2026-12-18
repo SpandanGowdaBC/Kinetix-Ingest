@@ -145,4 +145,31 @@ public class KafkaTelemetryConsumerTest {
         assertEquals("evt_5", batch2.get(1).getEventId());
     }
 
+    @Test
+    @DisplayName("Should requeue a batch when ClickHouse persistence fails")
+    public void testRequeueOnPersistenceFailure() {
+        consumer.setBatchSize(2);
+        doThrow(new RuntimeException("ClickHouse unavailable"))
+                .when(clickHouseWriter).batchInsertEvents(anyList());
+
+        IngestionEvent first = IngestionEvent.builder()
+                .eventId("evt_1").tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.1").build();
+        IngestionEvent second = IngestionEvent.builder()
+                .eventId("evt_2").tenantId("tenant-strict").eventType("AUTH_LOGIN").sourceIp("10.0.0.2").build();
+
+        consumer.processTelemetryEvent(first);
+        assertThrows(RuntimeException.class, () -> consumer.processTelemetryEvent(second));
+        assertEquals(2, consumer.getBufferSize());
+    }
+
+    @Test
+    @DisplayName("Should reject telemetry without tenant or event type")
+    public void testRejectInvalidTelemetry() {
+        IngestionEvent missingTenant = IngestionEvent.builder().eventType("AUTH_LOGIN").build();
+        IngestionEvent missingType = IngestionEvent.builder().tenantId("tenant-standard").build();
+
+        assertThrows(IllegalArgumentException.class, () -> consumer.processTelemetryEvent(missingTenant));
+        assertThrows(IllegalArgumentException.class, () -> consumer.processTelemetryEvent(missingType));
+        assertEquals(0, consumer.getBufferSize());
+    }
 }
