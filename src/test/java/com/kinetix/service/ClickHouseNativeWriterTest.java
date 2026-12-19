@@ -4,6 +4,7 @@ import com.kinetix.model.IngestionEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
@@ -59,12 +60,28 @@ public class ClickHouseNativeWriterTest {
     }
 
     @Test
-    public void testQueryIngestionSummary() {
+    public void testQueryIngestionSummaryUsesMillisecondCutoff() {
         when(namedJdbcTemplate.queryForMap(any(String.class), any(Map.class)))
                 .thenReturn(Map.of("total_events", 25L, "events_last_24h", 10L, "average_risk_score", 0.4, "active_tenants", 3L));
 
         Map<String, Object> result = writer.queryIngestionSummary();
+
         assertEquals(25L, result.get("total_events"));
         assertEquals(3L, result.get("active_tenants"));
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(namedJdbcTemplate).queryForMap(sql.capture(), any(Map.class));
+        assertTrue(sql.getValue().contains("toUnixTimestamp(now() - INTERVAL 24 HOUR) * 1000"));
+        assertFalse(sql.getValue().contains("toUnixTimestamp64Milli"));
+    }
+
+    @Test
+    public void testThreatSummaryUsesMillisecondCutoff() {
+        when(namedJdbcTemplate.queryForList(any(String.class), any(Map.class))).thenReturn(List.of());
+
+        writer.queryThreatSummary();
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(namedJdbcTemplate).queryForList(sql.capture(), any(Map.class));
+        assertTrue(sql.getValue().contains("toUnixTimestamp(now() - INTERVAL 24 HOUR) * 1000"));
     }
 }
