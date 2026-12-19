@@ -55,7 +55,7 @@ public class ClickHouseNativeWriter {
     public Map<String, Object> queryIngestionSummary() {
         String sql = "SELECT " +
                 "count() AS total_events, " +
-                "countIf(created_timestamp >= toUnixTimestamp64Milli(now() - INTERVAL 24 HOUR)) AS events_last_24h, " +
+                "countIf(created_timestamp >= toUnixTimestamp(now() - INTERVAL 24 HOUR) * 1000) AS events_last_24h, " +
                 "avg(risk_score) AS average_risk_score, " +
                 "uniqExact(tenant_id) AS active_tenants " +
                 "FROM kinetix_db.risk_events";
@@ -66,7 +66,7 @@ public class ClickHouseNativeWriter {
     public List<Map<String, Object>> queryThreatSummary() {
         String sql = "SELECT event_type, count() AS total_count, avg(risk_score) AS avg_risk " +
                 "FROM kinetix_db.risk_events " +
-                "WHERE created_timestamp >= toUnixTimestamp64Milli(now() - INTERVAL 24 HOUR) " +
+                "WHERE created_timestamp >= toUnixTimestamp(now() - INTERVAL 24 HOUR) * 1000 " +
                 "GROUP BY event_type ORDER BY avg_risk DESC, total_count DESC LIMIT 10";
 
         return namedJdbcTemplate.queryForList(sql, Map.of());
